@@ -1,0 +1,64 @@
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Test every tool in Chromium
+        run: |
+          pip install playwright
+          python -m playwright install --with-deps chromium
+          python tests/test_board.py
+
+  mac:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build Whiteboard.app and Whiteboard.dmg (Apple Silicon and Intel)
+        env:
+          WHITEBOARD_GOOGLE_CLIENT_ID: ${{ secrets.WHITEBOARD_GOOGLE_CLIENT_ID }}
+          WHITEBOARD_GOOGLE_CLIENT_SECRET: ${{ secrets.WHITEBOARD_GOOGLE_CLIENT_SECRET }}
+        run: bash build.sh --dist
+      - name: Check the app starts
+        run: |
+          build/Whiteboard.app/Contents/MacOS/Whiteboard &
+          sleep 8
+          kill -0 $! && echo "running" && kill $!
+          lipo -archs build/Whiteboard.app/Contents/MacOS/Whiteboard
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Whiteboard-mac
+          path: build/Whiteboard.dmg
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, mac]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v4
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: Whiteboard-mac/Whiteboard.dmg
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: Whiteboard-mac/Whiteboard.dmg
+          body: |
+            **macOS 11 or later** (Apple Silicon and Intel): download `Whiteboard.dmg`, open it and drag Whiteboard into Applications.
+            Before the first launch, run `xattr -dr com.apple.quarantine /Applications/Whiteboard.app` in Terminal (see the README for why).
